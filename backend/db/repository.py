@@ -1,7 +1,6 @@
-from typing import Protocol, Any, runtime_checkable
-import json
-import uuid
-from datetime import datetime, timezone
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -9,20 +8,49 @@ class AbstractRepository(Protocol):
     """Abstract interface for local SQLite and cloud Supabase storage adapters."""
 
     def save_template(
-        self, name: str, content: str, content_type: str, tags: list[str]
-    ) -> dict[str, Any]:
+        self,
+        name: str,
+        content: str,
+        content_type: str,
+        tags: List[str],
+        workspace_id: str = "local",
+    ) -> Dict[str, Any]:
         """Save a new prompt template and return its stored record."""
         ...
 
-    def get_template(self, template_id: str) -> dict[str, Any] | None:
+    def update_template(
+        self,
+        template_id: str,
+        name: Optional[str] = None,
+        content: Optional[str] = None,
+        content_type: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        workspace_id: str = "local",
+    ) -> Optional[Dict[str, Any]]:
+        """Update an existing template by ID and return updated record or None."""
+        ...
+
+    def get_template(
+        self, template_id: str, workspace_id: str = "local"
+    ) -> Optional[Dict[str, Any]]:
         """Fetch a single template by ID."""
         ...
 
-    def list_templates(self) -> list[dict[str, Any]]:
-        """List all saved templates."""
+    def list_templates(
+        self,
+        workspace_id: str = "local",
+        search: Optional[str] = None,
+        content_type: Optional[str] = None,
+        tag: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """List saved templates for the workspace."""
         ...
 
-    def delete_template(self, template_id: str) -> bool:
+    def delete_template(
+        self, template_id: str, workspace_id: str = "local"
+    ) -> bool:
         """Delete a template by ID, returning True if deleted."""
         ...
 
@@ -34,15 +62,27 @@ class AbstractRepository(Protocol):
         token_reduction_pct: float,
         estimated_cost_saved: float,
         processing_time_ms: float,
-        stages_applied: list[str],
+        stages_applied: List[str],
         cache_violations_count: int = 0,
-        template_id: str | None = None,
+        template_id: Optional[str] = None,
+        workspace_id: str = "local",
+        strategy: str = "balanced",
+        original_chars: int = 0,
+        compressed_chars: int = 0,
     ) -> str:
         """Record an optimization run and return run ID."""
         ...
 
-    def get_cumulative_savings(self) -> dict[str, Any]:
-        """Calculate total tokens saved and total cost saved across all runs."""
+    def get_cumulative_savings(self, workspace_id: str = "local") -> Dict[str, Any]:
+        """Calculate cumulative tokens saved, cost saved, and breakdown analytics."""
+        ...
+
+    def clear_analytics(self, workspace_id: str = "local") -> int:
+        """Clear recorded compression runs for the workspace and return deleted count."""
+        ...
+
+    def close(self) -> None:
+        """Release underlying connections or HTTP clients."""
         ...
 
 
@@ -60,5 +100,7 @@ def get_repository() -> AbstractRepository:
 
     from db.sqlite_adapter import SQLiteAdapter
 
-    return SQLiteAdapter(db_path=settings.sqlite_path)
-
+    return SQLiteAdapter(
+        db_path=settings.sqlite_path,
+        wal_mode=settings.sqlite_wal_mode,
+    )

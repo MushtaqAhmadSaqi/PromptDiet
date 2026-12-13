@@ -1,357 +1,386 @@
-import React, { useState, useEffect, useCallback, useId } from 'react';
-import Layout from './components/Layout';
-import MetricsDashboard from './components/MetricsDashboard';
-import StageToggles from './components/StageToggles';
-import SplitPaneEditor from './components/SplitPaneEditor';
-import TemplateManager from './components/TemplateManager';
-import DemoSwitcher from './components/DemoSwitcher';
-import KeyboardShortcutsModal from './components/KeyboardShortcutsModal';
-import MotionShowcaseModal from './components/MotionShowcaseModal';
-import Toast from './components/Toast';
-import { useCompression } from './hooks/useCompression';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Bookmark,
+  Braces,
+  Copy,
+  FileText,
+  Keyboard,
+  MessageSquareCode,
+  Play,
+  ShieldAlert,
+  Sun,
+  Terminal,
+} from 'lucide-react';
+import AppShell, { NAV_ROUTES } from './components/layout/AppShell';
+import ErrorBoundary from './components/ui/ErrorBoundary';
+import CommandPalette from './components/ui/CommandPalette';
+import KeyboardShortcutsModal from './components/ui/KeyboardShortcutsModal';
+import Toast from './components/ui/Toast';
+import LandingPage from './features/landing/LandingPage';
+import WorkbenchView from './features/workbench/WorkbenchView';
+import TemplatesView from './features/templates/TemplatesView';
+import AnalyticsView from './features/analytics/AnalyticsView';
+import ApiDocsView from './features/docs/ApiDocsView';
+import SettingsView from './features/settings/SettingsView';
+import AboutView from './features/about/AboutView';
+import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
-import { rewritePayload, fetchStats } from './utils/api';
-import { rewriteLocal, autoFixCacheViolations } from './utils/localEngine';
-import { runViewTransition } from './utils/viewTransitions';
-import { Sparkles, Bookmark, Loader2, AlertCircle, X } from 'lucide-react';
+import { useLocalStorage } from './hooks/useLocalStorage';
+import { useUndoRedo } from './hooks/useUndoRedo';
+import { useCompression } from './hooks/useCompression';
+import { fetchHealth } from './services/apiClient';
+import { FALLBACK_FIXTURES } from './lib/localEngine';
 
-async function copyTextSafely(text) {
-  if (!text) return false;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to execCommand fallback
-  }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    return true;
-  } catch {
-    return false;
-  }
+const VALID_PATHS = new Set(NAV_ROUTES.map((r) => r.path));
+
+function normalizePath(pathname) {
+  if (!pathname) return '/';
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return VALID_PATHS.has(clean) ? clean : '/';
 }
 
 export default function App() {
-  const {
-    content,
-    setContent,
-    contentType,
-    setContentType,
-    stages,
-    setStages,
-    compressedData,
-    setCompressedData,
-    isLoading,
-    error,
-    engineMode,
-  } = useCompression('');
-
-  const { toasts, addToast, dismissToast } = useToast();
-
-  const [stats, setStats] = useState(null);
-  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
-  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
-  const [isMotionOpen, setIsMotionOpen] = useState(false);
-  const [isZenMode, setIsZenMode] = useState(false);
-  const [isRewriting, setIsRewriting] = useState(false);
-  const [rewriteStyle, setRewriteStyle] = useState('pipe_delimited');
-  const [rewriteNotice, setRewriteNotice] = useState(null);
-
-  const rewriteStyleId = useId();
-
-  // Load cumulative stats when backend compression completes
-  useEffect(() => {
-    if (engineMode === 'local') return;
-    const controller = new AbortController();
-    fetchStats(controller.signal)
-      .then((data) => setStats(data))
-      .catch(() => {});
-    return () => controller.abort();
-  }, [compressedData, engineMode]);
-
-  // Handle Gemini Stage 3 Rewrite (with offline deterministic fallback)
-  const handleGeminiRewrite = useCallback(async () => {
-    if (!content.trim() || isRewriting) return;
-
-    setIsRewriting(true);
-    setRewriteNotice(null);
-
-    try {
-      const result = await rewritePayload({
-        content,
-        style: rewriteStyle,
-        maxOutputTokens: 300,
-      });
-
-      setCompressedData({
-        original: result.original,
-        compressed: result.rewritten,
-        metrics: result.metrics,
-        cache_violations: [],
-        stages_applied: [`gemini_rewriter (${result.gemini_model_used})`],
-      });
-
-      const notice = result.was_fallback
-        ? 'Gemini API key not configured. Processed via local deterministic rule engine.'
-        : `Successfully rewritten using Google Gemini (${result.gemini_model_used}).`;
-      setRewriteNotice(notice);
-      addToast({
-        title: 'Prompt Rewritten',
-        message: `Reduced by ${result.metrics.token_reduction_pct.toFixed(1)}%.`,
-        type: 'success',
-      });
-    } catch {
-      const localRes = rewriteLocal({ content, style: rewriteStyle });
-      setCompressedData({
-        original: localRes.original,
-        compressed: localRes.rewritten,
-        metrics: localRes.metrics,
-        cache_violations: [],
-        stages_applied: ['gemini_rewriter (local-deterministic-engine)'],
-      });
-      setRewriteNotice('Backend offline — rewritten locally with PromptDiet deterministic rule engine.');
-      addToast({
-        title: 'Local Rewrite Complete',
-        message: `Saved ${localRes.metrics.tokens_saved} tokens (${localRes.metrics.token_reduction_pct}%).`,
-        type: 'info',
-      });
-    } finally {
-      setIsRewriting(false);
-    }
-  }, [content, isRewriting, rewriteStyle, setCompressedData, addToast]);
-
-  const handleCopyOutput = useCallback(async () => {
-    const text = compressedData?.compressed;
-    if (!text) return;
-    const ok = await copyTextSafely(text);
-    if (ok) {
-      addToast({
-        title: 'Copied to Clipboard',
-        message: `Copied ${compressedData.metrics?.compressed_tokens ?? 0} compressed tokens.`,
-        type: 'success',
-      });
-    } else {
-      addToast({ title: 'Copy Failed', message: 'Clipboard access was blocked by the browser.', type: 'error' });
-    }
-  }, [compressedData, addToast]);
-
-  const handleAutoFixCache = useCallback(() => {
-    const violations = compressedData?.cache_violations;
-    if (!violations || violations.length === 0) return;
-    const fixed = autoFixCacheViolations(content, violations);
-    runViewTransition(() => {
-      setContent(fixed);
-    });
-    addToast({
-      title: 'KV-Cache Prefix Aligned',
-      message: `Relocated ${violations.length} volatile variable(s) to the prompt suffix.`,
-      type: 'success',
-    });
-  }, [content, compressedData, setContent, addToast]);
-
-  const handleToggleZenMode = useCallback(() => {
-    runViewTransition(() => setIsZenMode((prev) => !prev));
-  }, []);
-
-  const handleLoadTemplate = useCallback(
-    (template) => {
-      runViewTransition(() => {
-        setContent(template.content);
-        if (template.content_type) {
-          setContentType(template.content_type);
-        }
-      });
-      addToast({ title: 'Template Loaded', message: `Loaded "${template.name}".`, type: 'info' });
-    },
-    [setContent, setContentType, addToast]
+  const [currentPath, setCurrentPath] = useState(() =>
+    normalizePath(typeof window !== 'undefined' ? window.location.pathname : '/')
   );
 
-  // Wire up all global keyboard shortcuts
+  const { themePreference, resolvedTheme, setThemePreference, toggleDarkLight } = useTheme();
+  const { toasts, addToast, dismissToast } = useToast();
+
+  const [defaultStrategy, setDefaultStrategy] = useLocalStorage('promptdiet_default_strategy', 'balanced');
+  const [pricingModel, setPricingModel] = useLocalStorage('promptdiet_pricing_model', 'gpt-4o');
+  const [customPricePerMillion, setCustomPricePerMillion] = useLocalStorage('promptdiet_custom_price', null);
+  const [autoCompress, setAutoCompress] = useLocalStorage('promptdiet_auto_compress', true);
+  const [telemetryEnabled, setTelemetryEnabled] = useLocalStorage('promptdiet_telemetry_enabled', true);
+
+  const {
+    value: content,
+    setValue: setContent,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+  } = useUndoRedo('');
+
+  const compression = useCompression({
+    content,
+    initialMode: 'prompt',
+    defaultStrategy,
+    pricingModel,
+    customPricePerMillion,
+    autoCompress,
+    telemetryEnabled,
+  });
+
+  const [health, setHealth] = useState(null);
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [quickSaveOpen, setQuickSaveOpen] = useState(false);
+
+  const navigate = useCallback((path) => {
+    const next = normalizePath(path);
+    setCurrentPath(next);
+    if (typeof window !== 'undefined' && window.location.pathname !== next) {
+      window.history.pushState({}, '', next);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setCurrentPath(normalizePath(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchHealth(controller.signal)
+      .then((data) => setHealth(data))
+      .catch(() => setHealth(null));
+    return () => controller.abort();
+  }, []);
+
+  const loadFixtureAndOpenWorkbench = useCallback(
+    (fixture) => {
+      if (!fixture) return;
+      if (fixture.content_type === 'log') compression.setMode('log');
+      else if (fixture.content_type === 'json') compression.setMode('json');
+      else compression.setMode('cache');
+      setContent(fixture.content);
+      navigate('/workbench');
+      addToast({ title: 'Demo Loaded', message: `Opened "${fixture.name}" in Workbench.`, type: 'info' });
+    },
+    [compression, setContent, navigate, addToast]
+  );
+
+  const loadTemplateIntoWorkbench = useCallback(
+    (tpl) => {
+      if (!tpl) return;
+      if (tpl.content_type === 'log') compression.setMode('log');
+      else if (tpl.content_type === 'json') compression.setMode('json');
+      else compression.setMode('prompt');
+      setContent(tpl.content);
+      navigate('/workbench');
+      addToast({ title: 'Template Loaded', message: `Loaded "${tpl.name}".`, type: 'info' });
+    },
+    [compression, setContent, navigate, addToast]
+  );
+
+  const copyOptimizedOutput = useCallback(async () => {
+    const out = compression.compressedData?.compressed;
+    if (!out) return;
+    try {
+      await navigator.clipboard.writeText(out);
+      addToast({ title: 'Copied', message: 'Optimized output copied to clipboard.', type: 'success' });
+    } catch {
+      addToast({ title: 'Copy Failed', message: 'Clipboard access blocked.', type: 'error' });
+    }
+  }, [compression.compressedData, addToast]);
+
+  const commands = useMemo(
+    () => [
+      ...NAV_ROUTES.map((r) => ({
+        id: `nav-${r.path}`,
+        label: `Go to ${r.label}`,
+        group: 'Navigation',
+        icon: r.icon,
+        action: () => navigate(r.path),
+      })),
+      {
+        id: 'mode-prompt',
+        label: 'Mode: Prompt Optimizer',
+        group: 'Workbench',
+        icon: MessageSquareCode,
+        action: () => {
+          compression.setMode('prompt');
+          navigate('/workbench');
+        },
+      },
+      {
+        id: 'mode-log',
+        label: 'Mode: Build Log Compressor',
+        group: 'Workbench',
+        icon: FileText,
+        action: () => {
+          compression.setMode('log');
+          navigate('/workbench');
+        },
+      },
+      {
+        id: 'mode-json',
+        label: 'Mode: JSON & MCP Optimizer',
+        group: 'Workbench',
+        icon: Braces,
+        action: () => {
+          compression.setMode('json');
+          navigate('/workbench');
+        },
+      },
+      {
+        id: 'mode-cache',
+        label: 'Mode: KV-Cache Auditor',
+        group: 'Workbench',
+        icon: ShieldAlert,
+        action: () => {
+          compression.setMode('cache');
+          navigate('/workbench');
+        },
+      },
+      ...FALLBACK_FIXTURES.map((f) => ({
+        id: `fixture-${f.id}`,
+        label: `Load Demo: ${f.name}`,
+        group: 'Fixtures',
+        icon: Play,
+        action: () => loadFixtureAndOpenWorkbench(f),
+      })),
+      {
+        id: 'action-optimize',
+        label: 'Run Deterministic Optimization',
+        group: 'Actions',
+        shortcut: '⌘↵',
+        icon: Terminal,
+        action: () => {
+          navigate('/workbench');
+          compression.runOptimizeNow();
+        },
+      },
+      {
+        id: 'action-copy',
+        label: 'Copy Optimized Output',
+        group: 'Actions',
+        shortcut: '⌘⇧C',
+        icon: Copy,
+        action: copyOptimizedOutput,
+      },
+      {
+        id: 'action-save-tpl',
+        label: 'Save Input as Template',
+        group: 'Actions',
+        icon: Bookmark,
+        action: () => {
+          navigate('/workbench');
+          setQuickSaveOpen(true);
+        },
+      },
+      {
+        id: 'action-theme',
+        label: `Switch Theme (Current: ${resolvedTheme})`,
+        group: 'Preferences',
+        icon: Sun,
+        action: toggleDarkLight,
+      },
+      {
+        id: 'action-shortcuts',
+        label: 'Open Keyboard Shortcuts',
+        group: 'Help',
+        shortcut: '?',
+        icon: Keyboard,
+        action: () => setIsShortcutsOpen(true),
+      },
+    ],
+    [
+      navigate,
+      compression,
+      loadFixtureAndOpenWorkbench,
+      copyOptimizedOutput,
+      resolvedTheme,
+      toggleDarkLight,
+    ]
+  );
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
       const mod = e.metaKey || e.ctrlKey;
       const tag = (e.target?.tagName || '').toLowerCase();
       const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
 
-      if (mod && e.key === 'Enter') {
+      if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        handleGeminiRewrite();
-      } else if (mod && e.key.toLowerCase() === 'k') {
+        setIsPaletteOpen((prev) => !prev);
+      } else if (mod && e.key === 'Enter' && currentPath === '/workbench') {
         e.preventDefault();
-        setIsTemplateModalOpen((prev) => !prev);
+        compression.runOptimizeNow();
       } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
-        handleCopyOutput();
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+        copyOptimizedOutput();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f' && currentPath === '/workbench') {
         e.preventDefault();
-        handleToggleZenMode();
+        setIsFullscreen((prev) => !prev);
       } else if (!mod && !isTyping && e.key === '?') {
         e.preventDefault();
         setIsShortcutsOpen(true);
-      } else if (e.key === 'Escape' && isZenMode) {
-        setIsZenMode(false);
+      } else if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleGeminiRewrite, handleCopyOutput, handleToggleZenMode, isZenMode]);
+  }, [currentPath, compression, copyOptimizedOutput, isFullscreen]);
 
   return (
-    <Layout
-      stats={stats}
-      engineMode={engineMode}
+    <AppShell
+      currentPath={currentPath}
+      onNavigate={navigate}
+      themePreference={themePreference}
+      onThemeChange={setThemePreference}
+      engineMode={compression.engineMode}
+      onOpenCommandPalette={() => setIsPaletteOpen(true)}
       onOpenShortcuts={() => setIsShortcutsOpen(true)}
-      onOpenMotionPreview={() => setIsMotionOpen(true)}
     >
-      <div className="space-y-4">
-        {/* Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-2.5">
-          {/* Left: Template Library Button */}
-          <button
-            type="button"
-            onClick={() => setIsTemplateModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <Bookmark className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
-            <span>Template Library</span>
-            <kbd className="hidden sm:inline ml-1 px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-900 text-slate-400 border border-slate-700">
-              ⌘K
-            </kbd>
-          </button>
-
-          {/* Right: Gemini Rewrite Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={rewriteStyleId} className="sr-only">
-              Rewrite output style
-            </label>
-            <select
-              id={rewriteStyleId}
-              value={rewriteStyle}
-              onChange={(e) => setRewriteStyle(e.target.value)}
-              className="bg-slate-950 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
-            >
-              <option value="pipe_delimited">Pipe Delimited (Key: Val | ...)</option>
-              <option value="bullet">Bullet Constraints (- Key: Val)</option>
-              <option value="minimal">Minimal Semicolon</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={handleGeminiRewrite}
-              disabled={isRewriting || !content.trim()}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-medium text-xs shadow-md shadow-indigo-600/20 transition disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              {isRewriting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  <span>Rewriting with Gemini...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-                  <span>Rewrite with Gemini</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Gemini Rewrite Notification Banner */}
-        {rewriteNotice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center justify-between gap-2 p-3 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-indigo-400 flex-shrink-0" aria-hidden="true" />
-              <span>{rewriteNotice}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setRewriteNotice(null)}
-              aria-label="Dismiss rewrite notice"
-              className="p-1 rounded hover:bg-indigo-900/50 text-indigo-300 transition"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
+      <ErrorBoundary onReset={() => navigate('/')}>
+        {currentPath === '/' && (
+          <LandingPage
+            onOpenWorkbench={() => navigate('/workbench')}
+            onLoadFixtureInWorkbench={loadFixtureAndOpenWorkbench}
+            onOpenDocs={() => navigate('/docs')}
+          />
         )}
 
-        {/* Pipeline Stage Toggles */}
-        <StageToggles
-          stages={stages}
-          setStages={setStages}
-          contentType={contentType}
-          setContentType={setContentType}
-        />
+        {currentPath === '/workbench' && (
+          <WorkbenchView
+            content={content}
+            onChangeContent={setContent}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={undo}
+            onRedo={redo}
+            compression={compression}
+            pricingModel={pricingModel}
+            onChangePricingModel={setPricingModel}
+            customPricePerMillion={customPricePerMillion}
+            onChangeCustomPrice={setCustomPricePerMillion}
+            telemetryEnabled={telemetryEnabled}
+            health={health}
+            onNotify={addToast}
+            onSavedTemplate={() => {}}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => setIsFullscreen((p) => !p)}
+            quickSaveOpen={quickSaveOpen}
+            onSetQuickSaveOpen={setQuickSaveOpen}
+          />
+        )}
 
-        {/* 1-Click Demo Fixtures Switcher */}
-        <DemoSwitcher
-          onSelectFixture={(fixture) => {
-            setContent(fixture.content);
-            setContentType(fixture.content_type);
-            addToast({
-              title: 'Demo Loaded',
-              message: `Loaded "${fixture.name}" for live compression.`,
-              type: 'info',
-            });
-          }}
-        />
+        {currentPath === '/templates' && (
+          <TemplatesView
+            onLoadIntoWorkbench={loadTemplateIntoWorkbench}
+            onNotify={addToast}
+            engineMode={compression.engineMode}
+            health={health}
+          />
+        )}
 
-        {/* Telemetry Dashboard */}
-        <MetricsDashboard metrics={compressedData?.metrics} engineMode={engineMode} />
+        {currentPath === '/analytics' && (
+          <AnalyticsView
+            pricingModel={pricingModel}
+            customPricePerMillion={customPricePerMillion}
+            telemetryEnabled={telemetryEnabled}
+            onToggleTelemetry={setTelemetryEnabled}
+            onOpenWorkbench={() => navigate('/workbench')}
+            onNotify={addToast}
+          />
+        )}
 
-        {/* Split Pane Editor with 5 Views + Zen Mode + Drag & Drop */}
-        <SplitPaneEditor
-          content={content}
-          setContent={setContent}
-          compressedData={compressedData}
-          isLoading={isLoading}
-          error={error}
-          isZenMode={isZenMode}
-          onToggleZenMode={handleToggleZenMode}
-          onCopyOutput={handleCopyOutput}
-          onAutoFixCache={handleAutoFixCache}
-          onFileDropToast={(filename) =>
-            addToast({ title: 'File Loaded', message: `Loaded "${filename}" into Raw Input.`, type: 'success' })
-          }
-        />
+        {currentPath === '/docs' && (
+          <ApiDocsView health={health} engineMode={compression.engineMode} />
+        )}
 
-        {/* Native <dialog> Modals */}
-        <TemplateManager
-          isOpen={isTemplateModalOpen}
-          onClose={() => setIsTemplateModalOpen(false)}
-          currentContent={content}
-          currentType={contentType}
-          onLoadTemplate={handleLoadTemplate}
-          onNotify={addToast}
-        />
+        {currentPath === '/settings' && (
+          <SettingsView
+            themePreference={themePreference}
+            onThemeChange={setThemePreference}
+            defaultStrategy={defaultStrategy}
+            onChangeDefaultStrategy={setDefaultStrategy}
+            pricingModel={pricingModel}
+            onChangePricingModel={setPricingModel}
+            customPricePerMillion={customPricePerMillion}
+            onChangeCustomPrice={setCustomPricePerMillion}
+            autoCompress={autoCompress}
+            onToggleAutoCompress={setAutoCompress}
+            telemetryEnabled={telemetryEnabled}
+            onToggleTelemetry={setTelemetryEnabled}
+            onNotify={addToast}
+          />
+        )}
 
-        <KeyboardShortcutsModal
-          isOpen={isShortcutsOpen}
-          onClose={() => setIsShortcutsOpen(false)}
-        />
+        {currentPath === '/about' && (
+          <AboutView onOpenWorkbench={() => navigate('/workbench')} />
+        )}
+      </ErrorBoundary>
 
-        <MotionShowcaseModal
-          isOpen={isMotionOpen}
-          onClose={() => setIsMotionOpen(false)}
-          metrics={compressedData?.metrics}
-        />
+      <CommandPalette
+        isOpen={isPaletteOpen}
+        onClose={() => setIsPaletteOpen(false)}
+        commands={commands}
+      />
 
-        {/* Global Toast Stack */}
-        <Toast toasts={toasts} onDismiss={dismissToast} />
-      </div>
-    </Layout>
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+      />
+
+      <Toast toasts={toasts} onDismiss={dismissToast} />
+    </AppShell>
   );
 }

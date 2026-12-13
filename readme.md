@@ -1,169 +1,128 @@
-# PromptDiet ⚡
+# PromptDiet
 
-> **Local-First System Prompt, MCP Tool-Schema & Build-Log Token Compressor with Live KV-Cache Prefix Auditing**
+> **Make every token count.**  
+> AI context engineering and token optimization workbench for build logs, MCP/JSON schemas, system prompts, and KV-cache prefix auditing.
 
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
+[![Python 3.9+ / 3.12](https://img.shields.io/badge/Python-3.9%2B%20%7C%203.12-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com)
 [![React 18](https://img.shields.io/badge/React-18.3-61dafb.svg)](https://react.dev)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8.svg)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Pytest-32%20passed%20(100%25)-brightgreen.svg)](https://pytest.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Tests](https://img.shields.io/badge/Tests-62%20pytest%20%7C%2011%20vitest-brightgreen.svg)](.github/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## 🚀 The Modern Problem
+## Overview
 
-In modern agentic coding setups (Claude Code, GitHub Copilot CLI, Cursor, OpenCode), **context window bloat** is the primary financial and performance bottleneck. In standard multi-tool coding sessions:
-- **100+ skill descriptions & 50+ MCP tool schemas** routinely burn **~68,000 tokens of initial overhead** before the first user prompt is processed (e.g. OpenCode issue #26661).
-- Developers frequently paste **400-to-1,000-line build logs**, exhausting free-tier rate limits (Google AI Studio, Copilot quotas) and degrading LLM reasoning accuracy.
-- Dynamic session variables (timestamps, UUIDs) placed in the prompt prefix **invalidate LLM provider KV-cache alignment**, destroying cache hit rates and doubling inference latency.
+PromptDiet helps developers and AI engineers eliminate mechanical context bloat before payloads hit model APIs:
 
----
-
-## ⚡ The Solution: PromptDiet
-
-PromptDiet is an interactive visual workbench and microservice that deterministically compresses verbose LLM inputs in **< 2ms** before they hit any API.
-
-### The 4-Stage Optimization Pipeline
-
-| Stage | Name | Mechanism | Benchmark Impact |
-|:---:|:---|:---|:---:|
-| **1** | **Deterministic Log Deduplicator** | Single-pass $O(N)$ sliding window. Strips ISO timestamps, hex memory addresses (`0x...`), and PIDs via regex before MD5 hashing. Collapses consecutive lines into `[previous line repeated N times]` while preserving critical stack traces (`FAIL`, `Exception`, `Traceback`, non-zero exit codes) and a preceding $k$-line context buffer via `collections.deque(maxlen=k)`. | **96.8% line reduction** (401 lines $\rightarrow$ 13 lines) |
-| **2** | **JSON & MCP Schema Crusher** | Minifies whitespace (`separators=(',', ':')`), strips redundant boilerplate schema keys (`$schema`, `examples`, `x-*` extensions), and deduplicates repeated array object schemas with `__repeated: N` annotations. Post-validated via `json.loads()`. | **54.3% byte reduction** (34.1 KB $\rightarrow$ 15.6 KB) |
-| **3** | **Declarative Prompt Rewriter** | On-demand transformation powered by Google Gemini (`gemini-3.5-flash-lite`). Converts narrative prose into dense, pipe-delimited declarative constraints (`Format: bullet points \| Preamble: none \| Max: 100 words`). Includes deterministic offline fallback. | **50%–65% token reduction** |
-| **4** | **KV-Cache Prefix Auditor** | Scans the prompt prefix window for volatile variables (dynamic ISO timestamps, UUIDs, Unix epochs, random request IDs, `datetime.now()` calls) and surfaces exact line/column coordinates to keep prompt prefixes static for maximum KV-cache hits. | **Eliminates cache misses** across multi-turn agent turns |
+1. **Stage 1 — Build Log Compressor**: Single-pass $O(N)$ sliding-window deduplication normalizing timestamps, hex pointers, PIDs, and UUIDs while preserving critical error lines, multiline stack traces, and `k` preceding context lines.
+2. **Stage 2 — JSON & MCP Schema Optimizer**: Explicit strategy separation between **Safe** (100% lossless minification keeping executable schemas intact), **Balanced** (removes `$schema`, `examples`, `x-*` metadata), and **Aggressive** (lossy array deduplication + nested description removal with clear non-executable warnings).
+3. **Stage 3 — Declarative Prompt Rewriter**: Explicit user-triggered compression using configurable Google Gemini (`GEMINI_MODEL`, default `gemini-2.5-flash-lite`) with timeout, transient retries, prompt-injection delimiter fencing, and an offline deterministic fallback.
+4. **Stage 4 — KV-Cache Prefix Auditor**: Scans prompt prefixes for volatile tokens (ISO timestamps, UUIDs, Unix epochs, session/request IDs, runtime clock calls) with clickable `L:C` coordinates, severity levels, and a non-destructive suffix relocation diff preview.
 
 ---
 
-## 📊 Live Benchmark Results
+## Architecture
 
-Using our pre-loaded production fixtures (`backend/fixtures/`):
+```mermaid
+flowchart LR
+    Client["React + Vite Client\n(Split Editor, LCS Diff, Local Fallback)"]
+    API["FastAPI Backend\n(Security Middleware, Threadpool, Pipeline)"]
+    Engine["Deterministic Stages 1, 2, 4\n+ Tokenizer (tiktoken / regex estimate)"]
+    Gemini["Google Gemini API\n(Stage 3 Opt-in Only)"]
+    DB["SQLite (Local) / Supabase REST\n(Workspace-Scoped Persistence)"]
 
-```text
-[Stage 1] Webpack & Jest Build Log:
-  Original:   401 lines (7,842 tokens)
-  Compressed: 13 lines  (298 tokens)
-  Savings:    96.76% reduction | 0 error lines lost | Stack trace preserved
-
-[Stage 2] 50-Tool MCP Schema:
-  Original:   34,108 bytes (1,309 lines)
-  Compressed: 15,586 bytes (minified valid JSON)
-  Savings:    54.3% reduction | 100% structural validity
-
-[Stage 4] System Prompt Prefix Audit:
-  Prefix Scanned: Lines 1–5
-  Violations Detected: 4 (UUID v4, ISO timestamp, request-id, datetime.now())
-  Remediation: Relocated dynamic variables to prompt suffix
+    Client -->|"POST /api/compress"| API
+    Client -->|"POST /api/rewrite (explicit)"| API
+    API --> Engine
+    API -->|"Stage 3"| Gemini
+    API --> DB
 ```
 
----
-
-## 🏗️ Architecture & Storage Strategy
-
-PromptDiet uses a **local-first, hybrid persistence architecture** implementing the Repository Pattern:
-
-```
-┌────────────────────────────────────────────────────────┐
-│           React + Vite + Tailwind Client (Vercel)       │
-│  - Split-Pane Editor (300ms Debounce)                 │
-│  - Color-Coded Diff View & Live Scorecard Telemetry   │
-│  - 1-Click Demo Switcher & Template Manager           │
-└───────────────────────────┬────────────────────────────┘
-                            │ HTTPS REST
-┌───────────────────────────▼────────────────────────────┐
-│              FastAPI Backend (Hugging Face Spaces)     │
-│  - Pipeline Orchestrator (Stages 1, 2, 4)             │
-│  - Exact Tokenizer (tiktoken BPE + Gemini Heuristics) │
-│  - Stage 3 Client (Google Gemini 3.5 Flash Lite)      │
-└───────────────────────────┬────────────────────────────┘
-                            │
-               ┌────────────┴────────────┐
-               ▼                         ▼
-      [Local Dev Mode]             [Cloud Mode]
-       SQLite Database          Supabase HTTPS REST
-    (promptdiet.db)         (Port 443 — No Port 5432)
-```
-
-- **Local Mode:** Uses standard `sqlite3` storing versioned templates and compression telemetry.
-- **Cloud Mode:** Communicates via HTTPS PostgREST over port 443 when `SUPABASE_URL` and `SUPABASE_KEY` are provided, bypassing blocked raw PostgreSQL port 5432 on free container tiers.
-- **Offline Client Fallback:** React mirrors all templates in browser `localStorage` with JSON export/import.
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for full details.
 
 ---
 
-## 🛠️ Quick Start (Local Development)
+## Reproducible Benchmarks
+
+Measured locally using `backend/.venv/bin/python backend/scripts/benchmark.py` (Python `3.9.6`, Darwin `x86_64`, median over 10 runs, offline `regex-bpe-estimate` tokenizer):
+
+| Workload | Original | Optimized | Token Delta | Median Time |
+|---|---:|---:|---:|---:|
+| Build Log (400 lines) | 50,743 B / 21,786 tok | 988 B / 403 tok | -98.15% | 19.10 ms |
+| Build Log (5,002 lines repeated) | 345,093 B / 150,039 tok | 407 B / 171 tok | -99.89% | 132.88 ms |
+| MCP Schema 50 tools (`safe`) | 34,108 B / 8,647 tok | 21,280 B / 4,619 tok | -46.58% | 3.85 ms |
+| MCP Schema 50 tools (`balanced`) | 34,108 B / 8,647 tok | 15,586 B / 3,277 tok | -62.10% | 4.00 ms |
+| MCP Schema 50 tools (`aggressive`) | 34,108 B / 8,647 tok | 8,496 B / 1,637 tok | -81.07% | 3.74 ms |
+| System Prompt Cache Audit | 4,175 B / 1,349 tok | 4,175 B / 1,349 tok | 0.00% (4 findings) | 0.62 ms |
+
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for methodology and exact environment details.
+
+---
+
+## Local Setup
 
 ### Prerequisites
-- Python 3.12+
+- Python 3.9+ (3.12 recommended; Docker uses Python 3.12)
 - Node.js 18+
 
-### 1. Clone & Setup Backend
+### 1. Backend
 ```bash
-git clone https://github.com/your-username/PromptDiet.git
-cd PromptDiet/backend
+git clone https://github.com/MushtaqAhmadSaqi/PromptDiet.git
+cd PromptDiet
+cp .env.example .env
 
-# Install Python dependencies
-python -m pip install -r requirements.txt
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements.txt
 
-# Run test suite to verify 100% pass rate
-python -m pytest tests/ -v
+# Run unit, security, and end-to-end tests
+backend/.venv/bin/python -m pytest backend/tests/ -v
+backend/.venv/bin/python backend/tests/test_full_system.py
 
-# Start FastAPI server on port 7860
-uvicorn main:app --host 0.0.0.0 --port 7860 --reload
+# Start FastAPI server (port 7860)
+cd backend && ../.venv/bin/uvicorn main:app --host 0.0.0.0 --port 7860 --reload
 ```
+Wait — from `backend/`, run `.venv/bin/uvicorn main:app --host 0.0.0.0 --port 7860 --reload`. Swagger UI is served at `http://localhost:7860/docs`.
 
-Backend will be available at `http://localhost:7860` (Swagger docs: `http://localhost:7860/docs`).
-
-### 2. Setup & Start Frontend
+### 2. Frontend
 ```bash
-cd ../frontend
-
-# Install dependencies
+cd frontend
 npm install
-
-# Start Vite dev server
+npm run lint
+npm test
 npm run dev
 ```
-
-Frontend workbench will open at `http://localhost:5173`.
-
----
-
-## ☁️ Zero-Cost Cloud Deployment Guide
-
-### Backend: Hugging Face Spaces (Free Tier)
-1. Create a new Space on [Hugging Face](https://huggingface.co/new-space) and select **Docker SDK**.
-2. Push the `backend/` directory to the Space repository.
-3. The included `backend/Dockerfile` runs as non-root user `1000` on port `7860` (matching HF Spaces specs).
-4. *(Optional)* In Space Settings $\rightarrow$ Environment Variables, configure:
-   - `GEMINI_API_KEY`: For Stage 3 Gemini rewrites.
-   - `SUPABASE_URL` & `SUPABASE_KEY`: For cloud persistence.
-
-### Frontend: Vercel (Hobby Tier)
-1. Import the repository on [Vercel](https://vercel.com/new).
-2. Set Root Directory to `frontend`.
-3. Set Environment Variable: `VITE_API_URL=https://<your-hf-space>.hf.space`.
-4. Deploy! The included `frontend/vercel.json` automatically manages client-side SPA routing.
+The workbench opens at `http://localhost:5173` and proxies `/api/*` to `http://localhost:7860`.
 
 ---
 
-## 🎯 Interview Defense Guide
+## Privacy & Limitations
 
-### Q1: How does the log deduplication engine collapse 400+ lines without losing error stack traces?
-> "The engine uses a single-pass $O(N)$ sliding window combined with a normalized line signature hash map. Volatile components—such as ISO timestamps, hex memory addresses (`0x...`), and PIDs—are stripped via regex before computing an MD5 hash. Consecutive lines with identical normalized signatures collapse into `[previous line repeated N times]`. However, lines matching critical error heuristics (`FAIL`, `Exception`, `Traceback`, non-zero exit codes) bypass collapse entirely. Preceding lines are buffered in a circular queue (`collections.deque(maxlen=k)`), guaranteeing $O(N)$ time complexity and $O(k)$ auxiliary space while preserving full failure context."
-
-### Q2: Why separate deterministic Python compression from LLM rewriting?
-> "Passing a 10,000-token JSON schema or build log to an LLM to compress it defeats the purpose of token optimization: the user still pays the input token cost, suffers multi-second latency, and risks hallucinations or line-number mutations. By executing deterministic Python compression first in under 2 milliseconds at zero API cost, we achieve zero hallucination and 96%+ reduction. We reserve Google Gemini exclusively for on-demand transformation of short narrative system instructions into declarative constraints."
-
----
-
-## 💼 Resume & LinkedIn Impact
-
-### Resume Bullet Points
-- **Engineered a full-stack LLM context optimization workbench** using React, TypeScript, Python (FastAPI), and SQLite, implementing $O(N)$ sliding-window log deduplication and JSON schema minification that reduced payload token consumption by **54%–96% in under 2ms of local processing latency**.
-- **Architected a declarative system-prompt rewriter and KV-cache prefix auditor** powered by the Google Gemini API and tiktoken, compressing verbose narrative instructions by **61%** while preventing cache-busting variable placement across multi-turn agent workflows.
+- **Browser-local mode**: Diffing, local fallback compression, browser-local templates (`localStorage`), and browser-local analytics run locally without leaving your device.
+- **FastAPI backend**: When connected, `/api/compress` sends payload text to your configured FastAPI server. Run telemetry records only token counts, latencies, and stages applied—never raw prompts.
+- **Google Gemini**: Stage 3 transmits prompt text to Google Gemini **only** when you explicitly click "Rewrite with Gemini" and `GEMINI_API_KEY` is configured on the server.
+- **Estimates vs Billing**: Cost savings are hypothetical estimates using reference per-million-token input rates. Provider KV-cache behavior varies by vendor and model.
 
 ---
 
-## 📄 License
+## Deployment
 
-MIT License. Designed and built with Google Antigravity IDE.
+- **Backend (Hugging Face Spaces / Docker)**: `backend/Dockerfile` builds on `python:3.12-slim` as non-root user `user` (`UID 1000`) exposing port `7860`.
+- **Frontend (Vercel)**: Set Root Directory to `frontend` and configure `VITE_API_URL` (or update `frontend/vercel.json` rewrite destination).
+- **Database**: Uses local SQLite by default (`data/promptdiet.db`), or optional Supabase PostgREST over HTTPS with Row Level Security (`backend/db/supabase_rls.sql`).
+
+---
+
+## Documentation
+
+- [Repository Audit](docs/REPOSITORY_AUDIT.md)
+- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
+- [Design System](docs/DESIGN_SYSTEM.md)
+- [API Documentation](docs/API_DOCUMENTATION.md)
+- [Benchmarks](docs/BENCHMARKS.md)
+- [Security](docs/SECURITY.md)
+- [Changelog](docs/CHANGELOG.md)
+
+## License
+
+MIT License — Copyright (c) 2026 Mushtaq Ahmad Saqi. See [LICENSE](LICENSE).

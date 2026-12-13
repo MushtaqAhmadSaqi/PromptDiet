@@ -2,17 +2,20 @@ import { Easing } from 'remotion';
 
 export const THEME = {
   colors: {
-    bg: '#020617',
-    surface: '#0f172a',
-    border: '#1e293b',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    hero: '#6366f1',
-    accent: '#10b981',
-    warning: '#f59e0b',
+    bg: '#101210',
+    surface: '#1C201A',
+    elevated: '#242923',
+    border: '#30382D',
+    text: '#F1F4ED',
+    secondary: '#A3ADA0',
+    muted: '#969D92',
+    hero: '#C6F36B',
+    accent: '#83C995',
+    warning: '#EBCB82',
+    info: '#9CB7D8',
   },
   fonts: {
-    display: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    display: 'Geist, Inter, -apple-system, BlinkMacSystemFont, sans-serif',
     mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   springs: {

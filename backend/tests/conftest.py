@@ -1,9 +1,20 @@
 import os
 import sys
+import tempfile
 import pytest
 
 # Ensure backend package is in python path for test runs
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+# Isolate pytest runs from local dev database & rate limiter state
+os.environ.setdefault("ENVIRONMENT", "test")
+_TEST_DB = os.path.join(tempfile.gettempdir(), "promptdiet_pytest.db")
+if os.path.exists(_TEST_DB):
+    try:
+        os.remove(_TEST_DB)
+    except OSError:
+        pass
+os.environ.setdefault("SQLITE_PATH", _TEST_DB)
 
 
 @pytest.fixture

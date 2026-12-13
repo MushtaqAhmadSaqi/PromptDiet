@@ -23,9 +23,7 @@ export function useToast() {
       setToasts((prev) => [...prev.slice(-3), { id, title, message, type }]);
 
       if (duration > 0) {
-        const timer = setTimeout(() => {
-          dismissToast(id);
-        }, duration);
+        const timer = setTimeout(() => dismissToast(id), duration);
         timersRef.current.set(id, timer);
       }
       return id;
